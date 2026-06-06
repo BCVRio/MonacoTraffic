@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Monaco GPS Visualizer</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'Segoe UI', system-ui, sans-serif; background: #0d0d0d; color: #e0e0e0; height: 100vh; display: flex; flex-direction: column; }
+    header { padding: 12px 20px; background: #111; border-bottom: 1px solid #222; display: flex; align-items: center; gap: 16px; }
+    header h1 { font-size: 1.1rem; font-weight: 600; letter-spacing: 0.05em; color: #ff1e00; }
+    header span { font-size: 0.8rem; color: #666; }
+    #controls { padding: 10px 20px; background: #141414; border-bottom: 1px solid #1e1e1e; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+    .ctrl-group { display: flex; align-items: center; gap: 8px; }
+    label { font-size: 0.75rem; color: #888; }
+    input[type="file"] { font-size: 0.75rem; color: #ccc; background: #1a1a1a; border: 1px solid #333; border-radius: 4px; padding: 4px 8px; cursor: pointer; }
+    input[type="range"] { width: 120px; accent-color: #ff1e00; }
+    button { padding: 5px 14px; font-size: 0.75rem; border: none; border-radius: 4px; cursor: pointer; transition: background 0.15s; }
+    .btn-primary { background: #ff1e00; color: #fff; }
+    .btn-primary:hover { background: #e01900; }
+    .btn-secondary { background: #2a2a2a; color: #ccc; border: 1px solid #333; }
+    .btn-secondary:hover { background: #333; }
+    #map { flex: 1; }
+    #info-panel { position: absolute; bottom: 20px; right: 20px; z-index: 1000; background: rgba(17,17,17,0.92); border: 1px solid #222; border-radius: 8px; padding: 14px 18px; min-width: 220px; font-size: 0.78rem; line-height: 1.8; }
+    #info-panel h3 { font-size: 0.8rem; color: #ff1e00; margin-bottom: 8px; letter-spacing: 0.08em; text-transform: uppercase; }
+    .stat { display: flex; justify-content: space-between; gap: 20px; }
+    .stat-val { color: #fff; font-weight: 600; }
+    #legend { position: absolute; top: 80px; right: 20px; z-index: 1000; background: rgba(17,17,17,0.92); border: 1px solid #222; border-radius: 8px; padding: 12px 16px; font-size: 0.75rem; }
+    #legend h4 { color: #888; margin-bottom: 8px; text-transform: uppercase; letter-spacing: 0.06em; font-size: 0.7rem; }
+    .legend-row { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+    .legend-dot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; }
+    #status { font-size: 0.72rem; color: #666; margin-left: auto; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>Monaco GPS Visualizer</h1>
+  <span>Formula / Race Track GPS Analysis</span>
+  <div id="status">Drop a GPX or CSV file to begin</div>
+</header>
+
+<div id="controls">
+  <div class="ctrl-group">
+    <label>Load GPS file</label>
+    <input type="file" id="fileInput" accept=".gpx,.csv,.json">
+  </div>
+  <div class="ctrl-group">
+    <label>Line width</label>
+    <input type="range" id="lineWidth" min="1" max="10" value="3">
+  </div>
+  <div class="ctrl-group">
+    <label>Color by</label>
+    <select id="colorMode" style="background:#1a1a1a;color:#ccc;border:1px solid #333;border-radius:4px;padding:4px 8px;font-size:0.75rem;">
+      <option value="speed">Speed</option>
+      <option value="elevation">Elevation</option>
+      <option value="flat">Single color</option>
+    </select>
+  </div>
+  <button class="btn-primary" id="loadDemo">Load Demo Track</button>
+  <button class="btn-secondary" id="clearBtn">Clear</button>
+  <button class="btn-secondary" id="fitBtn">Fit Map</button>
+</div>
+
+<div style="position:relative;flex:1;display:flex;flex-direction:column;">
+  <div id="map"></div>
+
+  <div id="legend">
+    <h4>Speed</h4>
+    <div class="legend-row"><div class="legend-dot" style="background:#0033ff"></div><span>&lt; 60 km/h</span></div>
+    <div class="legend-row"><div class="legend-dot" style="background:#00cc44"></div><span>60 – 120 km/h</span></div>
+    <div class="legend-row"><div class="legend-dot" style="background:#ffcc00"></div><span>120 – 180 km/h</span></div>
+    <div class="legend-row"><div class="legend-dot" style="background:#ff6600"></div><span>180 – 240 km/h</span></div>
+    <div class="legend-row"><div class="legend-dot" style="background:#ff1e00"></div><span>&gt; 240 km/h</span></div>
+  </div>
+
+  <div id="info-panel">
+    <h3>Track Stats</h3>
+    <div class="stat"><span>Points</span><span class="stat-val" id="s-pts">—</span></div>
+    <div class="stat"><span>Distance</span><span class="stat-val" id="s-dist">—</span></div>
+    <div class="stat"><span>Max Speed</span><span class="stat-val" id="s-maxspd">—</span></div>
+    <div class="stat"><span>Avg Speed</span><span class="stat-val" id="s-avgspd">—</span></div>
+    <div class="stat"><span>Elevation Δ</span><span class="stat-val" id="s-ele">—</span></div>
+    <div class="stat"><span>Duration</span><span class="stat-val" id="s-dur">—</span></div>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+// ── Map init (centred on Monaco) ──────────────────────────────────────────────
+const map = L.map('map', { zoomControl: true }).setView([43.7384, 7.4246], 15);
+
+L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+  attribution: '&copy; <a href="https://carto.com/">CARTO</a>',
+  subdomains: 'abcd', maxZoom: 20
+}).addTo(map);
+
+// ── State ─────────────────────────────────────────────────────────────────────
+let layers = [];
+
+function clearLayers() {
+  layers.forEach(l => map.removeLayer(l));
+  layers = [];
+}
+
+// ── Colour by speed ───────────────────────────────────────────────────────────
+function speedColor(kmh) {
+  if (kmh < 60)  return '#0033ff';
+  if (kmh < 120) return '#00cc44';
+  if (kmh < 180) return '#ffcc00';
+  if (kmh < 240) return '#ff6600';
+  return '#ff1e00';
+}
+
+function elevColor(ele, min, max) {
+  const t = max === min ? 0.5 : (ele - min) / (max - min);
+  const r = Math.round(255 * t);
+  const b = Math.round(255 * (1 - t));
+  return `rgb(${r},80,${b})`;
+}
+
+// ── Haversine distance (km) ───────────────────────────────────────────────────
+function haversine(a, b) {
+  const R = 6371, toR = x => x * Math.PI / 180;
+  const dLat = toR(b.lat - a.lat), dLon = toR(b.lon - a.lon);
+  const s = Math.sin(dLat/2)**2 + Math.cos(toR(a.lat))*Math.cos(toR(b.lat))*Math.sin(dLon/2)**2;
+  return R * 2 * Math.atan2(Math.sqrt(s), Math.sqrt(1-s));
+}
+
+// ── Render points ─────────────────────────────────────────────────────────────
+function renderPoints(points) {
+  clearLayers();
+  if (points.length < 2) { setStatus('Too few points'); return; }
+
+  const mode  = document.getElementById('colorMode').value;
+  const width = +document.getElementById('lineWidth').value;
+
+  // Compute speed where missing
+  const eleVals = points.map(p => p.ele ?? 0);
+  const eleMin  = Math.min(...eleVals), eleMax = Math.max(...eleVals);
+
+  let totalDist = 0, speedSum = 0, speedCount = 0, maxSpeed = 0;
+  const speeds = [];
+
+  for (let i = 1; i < points.length; i++) {
+    const d = haversine(points[i-1], points[i]);
+    totalDist += d;
+    let spd = points[i].speed;
+    if (spd == null) {
+      const dt = points[i].time && points[i-1].time
+        ? (points[i].time - points[i-1].time) / 3600000
+        : null;
+      spd = dt && dt > 0 ? d / dt : null;
+    }
+    speeds.push(spd);
+    if (spd != null) { speedSum += spd; speedCount++; maxSpeed = Math.max(maxSpeed, spd); }
+  }
+
+  // Draw coloured polyline segments
+  for (let i = 1; i < points.length; i++) {
+    const spd = speeds[i-1];
+    let color;
+    if (mode === 'speed')     color = spd != null ? speedColor(spd) : '#888';
+    else if (mode === 'elevation') color = elevColor(eleVals[i], eleMin, eleMax);
+    else                      color = '#ff1e00';
+
+    const seg = L.polyline([[points[i-1].lat, points[i-1].lon],[points[i].lat, points[i].lon]], {
+      color, weight: width, opacity: 0.85
+    }).addTo(map);
+    layers.push(seg);
+  }
+
+  // Start / end markers
+  const startIcon = L.circleMarker([points[0].lat, points[0].lon], { radius: 8, color:'#00ff88', weight:2, fillColor:'#00ff88', fillOpacity:1 }).bindTooltip('Start').addTo(map);
+  const endIcon   = L.circleMarker([points[points.length-1].lat, points[points.length-1].lon], { radius: 8, color:'#ff1e00', weight:2, fillColor:'#ff1e00', fillOpacity:1 }).bindTooltip('End').addTo(map);
+  layers.push(startIcon, endIcon);
+
+  // Duration
+  let durStr = '—';
+  if (points[0].time && points[points.length-1].time) {
+    const sec = (points[points.length-1].time - points[0].time) / 1000;
+    const m = Math.floor(sec/60), s = Math.round(sec%60);
+    durStr = `${m}m ${s}s`;
+  }
+
+  // Stats panel
+  document.getElementById('s-pts').textContent   = points.length.toLocaleString();
+  document.getElementById('s-dist').textContent  = totalDist.toFixed(3) + ' km';
+  document.getElementById('s-maxspd').textContent= maxSpeed ? maxSpeed.toFixed(1) + ' km/h' : '—';
+  document.getElementById('s-avgspd').textContent= speedCount ? (speedSum/speedCount).toFixed(1) + ' km/h' : '—';
+  document.getElementById('s-ele').textContent   = (eleMax - eleMin).toFixed(1) + ' m';
+  document.getElementById('s-dur').textContent   = durStr;
+
+  setStatus(`${points.length} points loaded`);
+  fitMap();
+}
+
+function fitMap() {
+  if (layers.length === 0) return;
+  const bounds = L.featureGroup(layers).getBounds();
+  if (bounds.isValid()) map.fitBounds(bounds, { padding: [30, 30] });
+}
+
+function setStatus(msg) { document.getElementById('status').textContent = msg; }
+
+// ── File parsers ──────────────────────────────────────────────────────────────
+function parseGPX(text) {
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(text, 'application/xml');
+  const trkpts = Array.from(doc.querySelectorAll('trkpt,wpt,rtept'));
+  return trkpts.map(pt => ({
+    lat:  +pt.getAttribute('lat'),
+    lon:  +pt.getAttribute('lon'),
+    ele:  pt.querySelector('ele')  ? +pt.querySelector('ele').textContent : null,
+    time: pt.querySelector('time') ? new Date(pt.querySelector('time').textContent).getTime() : null,
+    speed: pt.querySelector('speed') ? +pt.querySelector('speed').textContent * 3.6 : null
+  })).filter(p => !isNaN(p.lat) && !isNaN(p.lon));
+}
+
+function parseCSV(text) {
+  const lines = text.trim().split('\n');
+  const headers = lines[0].split(',').map(h => h.trim().toLowerCase());
+  const idx = k => headers.findIndex(h => h.includes(k));
+  const li = idx('lat'), lo = idx('lon'), ei = idx('ele'), ti = idx('time'), si = idx('speed');
+  return lines.slice(1).map(line => {
+    const c = line.split(',');
+    return {
+      lat:   +c[li], lon: +c[lo],
+      ele:   ei >= 0 ? +c[ei] : null,
+      time:  ti >= 0 ? new Date(c[ti]).getTime() : null,
+      speed: si >= 0 ? +c[si] : null
+    };
+  }).filter(p => !isNaN(p.lat) && !isNaN(p.lon));
+}
+
+function parseJSON(text) {
+  const data = JSON.parse(text);
+  const arr = Array.isArray(data) ? data : (data.points ?? data.track ?? data.features ?? []);
+  return arr.map(p => ({
+    lat:   p.lat ?? p.latitude ?? (p.geometry?.coordinates?.[1]),
+    lon:   p.lon ?? p.lng ?? p.longitude ?? (p.geometry?.coordinates?.[0]),
+    ele:   p.ele ?? p.elevation ?? p.alt ?? null,
+    time:  p.time ? new Date(p.time).getTime() : null,
+    speed: p.speed ?? null
+  })).filter(p => p.lat != null && p.lon != null && !isNaN(p.lat) && !isNaN(p.lon));
+}
+
+// ── File input ────────────────────────────────────────────────────────────────
+document.getElementById('fileInput').addEventListener('change', e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  setStatus('Parsing…');
+  const reader = new FileReader();
+  reader.onload = ev => {
+    try {
+      const text = ev.target.result;
+      let pts;
+      if (file.name.endsWith('.gpx')) pts = parseGPX(text);
+      else if (file.name.endsWith('.json')) pts = parseJSON(text);
+      else pts = parseCSV(text);
+      renderPoints(pts);
+    } catch(err) { setStatus('Parse error: ' + err.message); }
+  };
+  reader.readAsText(file);
+});
+
+// ── Demo Monaco track ─────────────────────────────────────────────────────────
+document.getElementById('loadDemo').addEventListener('click', () => {
+  // Approximate Monaco Grand Prix circuit waypoints (lat/lon)
+  const circuit = [
+    [43.7368, 7.4207],[43.7356, 7.4194],[43.7348, 7.4197],[43.7340, 7.4215],
+    [43.7335, 7.4233],[43.7330, 7.4255],[43.7325, 7.4270],[43.7318, 7.4278],
+    [43.7306, 7.4282],[43.7294, 7.4272],[43.7285, 7.4262],[43.7274, 7.4255],
+    [43.7260, 7.4252],[43.7248, 7.4256],[43.7240, 7.4265],[43.7238, 7.4275],
+    [43.7242, 7.4289],[43.7250, 7.4300],[43.7262, 7.4310],[43.7278, 7.4318],
+    [43.7290, 7.4322],[43.7302, 7.4320],[43.7316, 7.4312],[43.7330, 7.4298],
+    [43.7342, 7.4285],[43.7352, 7.4270],[43.7360, 7.4253],[43.7366, 7.4236],
+    [43.7370, 7.4222],[43.7368, 7.4207]
+  ];
+
+  // Assign synthetic speed / elevation data
+  const speeds = [80,100,140,200,230,250,260,220,180,160,130,100,80,90,
+                  100,120,140,160,200,240,260,250,220,180,140,120,100,90,85,80];
+  const eles   = [8,8,9,10,11,11,11,10,9,8,7,6,5,5,5,6,7,8,9,10,10,
+                  10,9,8,7,7,8,8,8,8];
+
+  const now = Date.now();
+  const pts = circuit.map((c, i) => ({
+    lat: c[0], lon: c[1],
+    speed: speeds[i] ?? 150,
+    ele: eles[i] ?? 8,
+    time: now + i * 4000
+  }));
+  renderPoints(pts);
+  setStatus('Demo Monaco circuit loaded');
+});
+
+// ── Controls ──────────────────────────────────────────────────────────────────
+document.getElementById('clearBtn').addEventListener('click', () => { clearLayers(); setStatus('Cleared'); });
+document.getElementById('fitBtn').addEventListener('click', fitMap);
+document.getElementById('colorMode').addEventListener('change', () => {
+  // re-render isn't possible without storing original points; just note the user
+  setStatus('Reload the file or click "Load Demo Track" to apply new color mode');
+});
+
+// Drag-and-drop onto map
+document.getElementById('map').addEventListener('dragover', e => e.preventDefault());
+document.getElementById('map').addEventListener('drop', e => {
+  e.preventDefault();
+  const file = e.dataTransfer.files[0];
+  if (!file) return;
+  setStatus('Parsing…');
+  const reader = new FileReader();
+  reader.onload = ev => {
+    try {
+      const text = ev.target.result;
+      let pts;
+      if (file.name.endsWith('.gpx')) pts = parseGPX(text);
+      else if (file.name.endsWith('.json')) pts = parseJSON(text);
+      else pts = parseCSV(text);
+      renderPoints(pts);
+    } catch(err) { setStatus('Parse error: ' + err.message); }
+  };
+  reader.readAsText(file);
+});
+</script>
+</body>
+</html>
