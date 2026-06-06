@@ -1,13 +1,146 @@
 <!DOCTYPE html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Monaco Grand Prix Weekend — Live GPS Traffic</title>
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏎️</text></svg>" />
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
-  </body>
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Monaco GPS Traffic · Grand Prix Weekend 2026</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: #000; overflow: hidden; font-family: 'Courier New', monospace; }
+
+    #map { position: fixed; inset: 0; z-index: 0; }
+
+    #overlay {
+      position: fixed; inset: 0;
+      pointer-events: none;
+      z-index: 450;
+    }
+
+    .leaflet-control-attribution {
+      font-size: 8px !important;
+      opacity: 0.25;
+      background: transparent !important;
+      color: rgba(255,255,255,0.3) !important;
+    }
+    .leaflet-control-attribution a { color: rgba(255,255,255,0.3) !important; }
+
+    #weekend-badge {
+      position: fixed;
+      top: 18px; left: 50%;
+      transform: translateX(-50%);
+      background: rgba(255,40,0,0.12);
+      border: 1px solid rgba(255,64,32,0.45);
+      color: rgba(255,100,50,0.9);
+      font-size: 9px; letter-spacing: 3px;
+      text-transform: uppercase;
+      padding: 7px 18px; border-radius: 2px;
+      pointer-events: none; z-index: 1000;
+      backdrop-filter: blur(6px);
+      white-space: nowrap;
+    }
+
+    #hud {
+      position: fixed; top: 66px; left: 18px;
+      color: rgba(100,220,255,0.85);
+      font-size: 11px; line-height: 1;
+      pointer-events: none; z-index: 1000;
+      background: rgba(0,8,20,0.75);
+      border: 1px solid rgba(100,220,255,0.18);
+      padding: 16px 20px; border-radius: 4px;
+      backdrop-filter: blur(8px);
+      min-width: 210px;
+    }
+    .hud-title {
+      color: #fff; font-size: 13px; font-weight: bold;
+      letter-spacing: 3px; text-transform: uppercase;
+      margin-bottom: 3px;
+    }
+    .hud-sub {
+      color: rgba(255,80,30,0.7); font-size: 8px;
+      letter-spacing: 2px; margin-bottom: 14px;
+    }
+    .hud-row { margin-bottom: 10px; }
+    .hud-label {
+      color: rgba(100,220,255,0.38); font-size: 8px;
+      letter-spacing: 2px; text-transform: uppercase; margin-bottom: 2px;
+    }
+    .hud-value { color: rgba(100,220,255,0.95); font-size: 12px; }
+    .hud-value.gold { color: rgba(255,210,0,0.9); }
+    .hud-value.red  { color: rgba(255,80,30,0.9); }
+
+    #legend {
+      position: fixed; top: 66px; right: 18px;
+      color: rgba(255,255,255,0.65);
+      font-size: 10px; line-height: 1;
+      pointer-events: none; z-index: 1000;
+      background: rgba(0,8,20,0.75);
+      border: 1px solid rgba(255,255,255,0.08);
+      padding: 14px 18px; border-radius: 4px;
+      backdrop-filter: blur(8px);
+    }
+    .legend-title {
+      color: rgba(255,255,255,0.28); font-size: 8px;
+      letter-spacing: 2px; text-transform: uppercase; margin-bottom: 10px;
+    }
+    .leg-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+    .leg-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+
+    #footer {
+      position: fixed; bottom: 14px; left: 50%;
+      transform: translateX(-50%);
+      color: rgba(255,255,255,0.13); font-size: 8px;
+      letter-spacing: 4px; text-transform: uppercase;
+      pointer-events: none; z-index: 1000; white-space: nowrap;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="map"></div>
+  <canvas id="overlay"></canvas>
+
+  <div id="weekend-badge">Monaco Grand Prix Weekend &middot; 6&ndash;8 June 2026</div>
+
+  <div id="hud">
+    <div class="hud-title">Monaco Live</div>
+    <div class="hud-sub">GPS &middot; AIS &middot; Traffic</div>
+    <div class="hud-row">
+      <div class="hud-label">Local Time (CEST)</div>
+      <div class="hud-value gold" id="hud-clock">&mdash;</div>
+    </div>
+    <div class="hud-row">
+      <div class="hud-label">Circuit Status</div>
+      <div class="hud-value red" id="hud-circuit">&mdash;</div>
+    </div>
+    <div class="hud-row">
+      <div class="hud-label">Vessels Tracked</div>
+      <div class="hud-value" id="hud-vessels">&mdash;</div>
+    </div>
+    <div class="hud-row">
+      <div class="hud-label">Road Traffic</div>
+      <div class="hud-value" id="hud-vehicles">&mdash;</div>
+    </div>
+    <div class="hud-row">
+      <div class="hud-label">AIS Feed</div>
+      <div class="hud-value" id="hud-time">connecting&hellip;</div>
+    </div>
+  </div>
+
+  <div id="legend">
+    <div class="legend-title">Key</div>
+    <div class="leg-row"><span class="leg-dot" style="background:#ff4020"></span>F1 Circuit</div>
+    <div class="leg-row"><span class="leg-dot" style="background:#ffcc00"></span>Safety / Support</div>
+    <div class="leg-row"><span class="leg-dot" style="background:#00d4ff"></span>Superyacht</div>
+    <div class="leg-row"><span class="leg-dot" style="background:#ffd700"></span>Motor Vessel</div>
+    <div class="leg-row"><span class="leg-dot" style="background:#7fff00"></span>Ferry / Service</div>
+    <div class="leg-row"><span class="leg-dot" style="background:#ff00ff"></span>Cargo / Tanker</div>
+    <div class="leg-row"><span class="leg-dot" style="background:#d0e8ff"></span>Road Traffic</div>
+  </div>
+
+  <div id="footer">Monaco &middot; Principaut&eacute; &middot; GPS Visualization 2026</div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="main.js"></script>
+</body>
 </html>
